@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>UDP Receiver</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+
+        .container {
+            background: white;
+            border-radius: 20px;
+            padding: 30px;
+            max-width: 500px;
+            width: 100%;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+        }
+
+        h1 {
+            color: #f5576c;
+            margin-bottom: 10px;
+            font-size: 28px;
+        }
+
+        .subtitle {
+            color: #666;
+            margin-bottom: 25px;
+            font-size: 14px;
+        }
+
+        .status {
+            padding: 12px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            font-size: 14px;
+            font-weight: 500;
+        }
+
+        .status.waiting {
+            background: #fef3c7;
+            color: #92400e;
+        }
+
+        .status.connected {
+            background: #d1fae5;
+            color: #065f46;
+        }
+
+        .status.error {
+            background: #fee2e2;
+            color: #991b1b;
+        }
+
+        .section {
+            margin-bottom: 20px;
+        }
+
+        .section-title {
+            font-weight: 600;
+            margin-bottom: 8px;
+            color: #333;
+            font-size: 14px;
+        }
+
+        textarea {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #e5e7eb;
+            border-radius: 10px;
+            font-family: monospace;
+            font-size: 12px;
+            resize: vertical;
+            transition: border-color 0.3s;
+        }
+
+        textarea:focus {
+            outline: none;
+            border-color: #f5576c;
+        }
+
+        button {
+            width: 100%;
+            padding: 14px;
+            background: #f5576c;
+            color: white;
+            border: none;
+            border-radius: 10px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.3s;
+            margin-top: 10px;
+        }
+
+        button:hover {
+            background: #e0465a;
+        }
+
+        button:active {
+            transform: scale(0.98);
+        }
+
+        button:disabled {
+            background: #9ca3af;
+            cursor: not-allowed;
+        }
+
+        .small-btn {
+            padding: 8px 16px;
+            font-size: 14px;
+            width: auto;
+            margin-top: 5px;
+        }
+
+        .messages {
+            margin-top: 20px;
+        }
+
+        .message {
+            background: #f3f4f6;
+            padding: 12px;
+            border-radius: 10px;
+            margin-bottom: 10px;
+            border-left: 4px solid #f5576c;
+        }
+
+        .message-time {
+            font-size: 11px;
+            color: #6b7280;
+            margin-bottom: 4px;
+        }
+
+        .message-text {
+            color: #111827;
+            font-size: 15px;
+            word-wrap: break-word;
+        }
+
+        .no-messages {
+            text-align: center;
+            color: #9ca3af;
+            padding: 30px;
+            font-size: 14px;
+        }
+
+        .instructions {
+            background: #f3f4f6;
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            font-size: 13px;
+            color: #4b5563;
+            line-height: 1.5;
+        }
+
+        .instructions ol {
+            margin-left: 20px;
+            margin-top: 8px;
+        }
+
+        .instructions li {
+            margin-bottom: 5px;
+        }
+
+        @media (max-width: 480px) {
+            .container {
+                padding: 20px;
+            }
+
+            h1 {
+                font-size: 24px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📥 UDP Receiver</h1>
+        <div class="subtitle">Receive messages via WebRTC (UDP transport)</div>
+
+        <div class="status waiting" id="status">⏳ Waiting to connect...</div>
+
+        <div class="instructions">
+            <strong>Setup Instructions:</strong>
+            <ol>
+                <li>Paste the offer from sender below</li>
+                <li>Click "Create Answer"</li>
+                <li>Copy the answer and send it to the sender</li>
+                <li>Wait for messages!</li>
+            </ol>
+        </div>
+
+        <div class="section">
+            <div class="section-title">Step 1: Paste Offer from Sender</div>
+            <textarea id="offer" rows="4" placeholder="Paste the offer from sender here..."></textarea>
+            <button onclick="createAnswer()">Create Answer</button>
+        </div>
+
+        <div class="section">
+            <div class="section-title">Step 2: Send Answer to Sender</div>
+            <textarea id="answer" rows="4" readonly placeholder="Answer will appear here..."></textarea>
+            <button class="small-btn" onclick="copyToClipboard('answer')">📋 Copy Answer</button>
+        </div>
+
+        <div class="messages">
+            <div class="section-title">Received Messages</div>
+            <div id="messagesList">
+                <div class="no-messages">No messages yet...</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let peerConnection;
+        let dataChannel;
+        let messages = [];
+
+        const configuration = {
+            iceServers: [
+                { urls: 'stun:stun.l.google.com:19302' },
+                { urls: 'stun:stun1.l.google.com:19302' }
+            ]
+        };
+
+        function updateStatus(message, type = 'waiting') {
+            const statusEl = document.getElementById('status');
+            statusEl.textContent = message;
+            statusEl.className = `status ${type}`;
+        }
+
+        async function createAnswer() {
+            try {
+                const offerText = document.getElementById('offer').value.trim();
+                if (!offerText) {
+                    alert('Please paste the offer from sender first!');
+                    return;
+                }
+
+                const offer = JSON.parse(offerText);
+                
+                peerConnection = new RTCPeerConnection(configuration);
+
+                // Handle incoming data channel
+                peerConnection.ondatachannel = (event) => {
+                    dataChannel = event.channel;
+                    
+                    dataChannel.onopen = () => {
+                        updateStatus('✅ Connected! Waiting for messages...', 'connected');
+                    };
+
+                    dataChannel.onmessage = (event) => {
+                        receiveMessage(event.data);
+                    };
+
+                    dataChannel.onclose = () => {
+                        updateStatus('❌ Connection closed', 'error');
+                    };
+                };
+
+                // Handle ICE candidates
+                peerConnection.onicecandidate = (event) => {
+                    if (event.candidate === null) {
+                        // All candidates gathered, show the answer
+                        const answer = peerConnection.localDescription;
+                        document.getElementById('answer').value = JSON.stringify(answer);
+                        updateStatus('📝 Answer created! Copy and send to sender.', 'waiting');
+                    }
+                };
+
+                // Set remote description and create answer
+                await peerConnection.setRemoteDescription(new RTCSessionDescription(offer));
+                const answer = await peerConnection.createAnswer();
+                await peerConnection.setLocalDescription(answer);
+
+            } catch (error) {
+                updateStatus('❌ Error creating answer: ' + error.message, 'error');
+                console.error('Error:', error);
+            }
+        }
+
+        function receiveMessage(message) {
+            const timestamp = new Date().toLocaleTimeString();
+            messages.push({ text: message, time: timestamp });
+            displayMessages();
+            updateStatus(`✅ Received: "${message}"`, 'connected');
+        }
+
+        function displayMessages() {
+            const messagesList = document.getElementById('messagesList');
+            
+            if (messages.length === 0) {
+                messagesList.innerHTML = '<div class="no-messages">No messages yet...</div>';
+                return;
+            }
+
+            messagesList.innerHTML = messages.map(msg => `
+                <div class="message">
+                    <div class="message-time">${msg.time}</div>
+                    <div class="message-text">${escapeHtml(msg.text)}</div>
+                </div>
+            `).reverse().join('');
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        function copyToClipboard(elementId) {
+            const element = document.getElementById(elementId);
+            element.select();
+            document.execCommand('copy');
+            
+            const originalText = event.target.textContent;
+            event.target.textContent = '✓ Copied!';
+            setTimeout(() => {
+                event.target.textContent = originalText;
+            }, 2000);
+        }
+    </script>
+</body>
+</html>
+
